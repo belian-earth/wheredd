@@ -147,10 +147,34 @@ carbon_proj_db <- function(
 #' @keywords internal
 carbon_proj_db_release <- function(con, continents, tag) {
   url <- carbon_proj_release_url(tag = tag)
+  carbon_proj_db_from_parquet(con, url, continents)
+}
+
+
+#' Build Database from a Release Parquet File
+#'
+#' @description
+#' Internal function that creates the `carbon_projects` table from a release
+#' file, given by URL or local path.
+#'
+#' @param con A DBI connection object to the DuckDB database.
+#' @param path URL or path of the release parquet file.
+#' @param continents Character vector of continent names to include.
+#'
+#' @details
+#' Releases up to v0.2.0 store the geometry as plain WKB, which DuckDB reads
+#' as BLOB. Later releases are GeoParquet 2.0, which DuckDB reads as
+#' GEOMETRY. The cast to BLOB stores WKB in the table in both cases. DuckDB
+#' 1.5 needs the spatial extension for that cast; DuckDB 2.0 does not.
+#'
+#' @noRd
+#' @keywords internal
+carbon_proj_db_from_parquet <- function(con, path, continents) {
+  DBI::dbExecute(con, "INSTALL spatial; LOAD spatial;")
   q <- glue::glue_sql(
     "CREATE TABLE carbon_projects AS
-       SELECT *
-         FROM read_parquet({url})
+       SELECT * REPLACE (geometry::BLOB AS geometry)
+         FROM read_parquet({path})
         WHERE continent IN ({continents*})
      ORDER BY continent, country, id;",
     .con = con
@@ -309,10 +333,19 @@ carbon_proj_db_src <- function(
 
 #' Export Carbon Project Database to Parquet File
 #' @description
-#' Exports the carbon project database to a Parquet file. The function connects to the database, retrieves the data, and writes it to a specified Parquet file.
+#' Exports the carbon project database to a GeoParquet file, the form of the
+#' data release. Every column and the row order of the `carbon_projects`
+#' table are kept.
 #' @param dest_path The destination path for the output Parquet file. If not provided, it defaults to "forest_carbon_boundaries.parquet" in the current working directory.
 #' @param db_path The path to the carbon project database. If not provided, it will attempt to find the database path using the `wheredd_db_path()` function.
 #' @return The path to the exported Parquet file, invisibly.
+#' @details
+#' The `geometry` column is written with Parquet's GEOMETRY logical type
+#' (GeoParquet 2.0), and the file also carries GeoParquet 1.0 `geo` metadata
+#' for readers that predate 2.0. No coordinate reference system (CRS) is
+#' written: GeoParquet then means WGS 84 longitude and latitude, which the
+#' data are. Releases up to v0.2.0 were written as plain WKB without `geo`
+#' metadata.
 #' @export
 carbon_proj_db_to_file <- function(
   dest_path = "forest_carbon_boundaries.parquet",
@@ -337,8 +370,20 @@ carbon_proj_db_to_file <- function(
     )
   }
 
+  # The table holds WKB (BLOB). The cast also covers a table built by
+  # wheredd 0.2.0 from a GeoParquet release, which holds GEOMETRY; DuckDB 1.5
+  # needs the spatial extension for that cast. A CRS in the GEOMETRY type
+  # would break DuckDB R 2.0's Arrow export, so none is set.
+  DBI::dbExecute(con, "INSTALL spatial; LOAD spatial;")
   q <- glue::glue_sql(
-    "COPY carbon_projects TO {dest_path} (FORMAT 'parquet', COMPRESSION 'zstd');",
+    "COPY (
+       SELECT * REPLACE (ST_GeomFromWKB(geometry::BLOB) AS geometry)
+         FROM carbon_projects
+     ) TO {dest_path} (
+       FORMAT 'parquet',
+       COMPRESSION 'zstd',
+       GEOPARQUET_VERSION 'BOTH'
+     );",
     .con = con
   )
 
