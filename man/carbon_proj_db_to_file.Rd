@@ -18,5 +18,15 @@ carbon_proj_db_to_file(
 The path to the exported Parquet file, invisibly.
 }
 \description{
-Exports the carbon project database to a Parquet file. The function connects to the database, retrieves the data, and writes it to a specified Parquet file.
+Exports the carbon project database to a GeoParquet file, the form of the
+data release. Every column and the row order of the \code{carbon_projects}
+table are kept.
+}
+\details{
+The \code{geometry} column is written with Parquet's GEOMETRY logical type
+(GeoParquet 2.0), and the file also carries GeoParquet 1.0 \code{geo} metadata
+for readers that predate 2.0. No coordinate reference system (CRS) is
+written: GeoParquet then means WGS 84 longitude and latitude, which the
+data are. Releases up to v0.2.0 were written as plain WKB without \code{geo}
+metadata.
 }
