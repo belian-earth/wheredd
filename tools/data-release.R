@@ -24,7 +24,13 @@ piggyback::pb_release_create(
   tag = tag,
   prerelease = FALSE
 )
-piggyback::pb_list()
+# piggyback caches the release list, and a list read before GitHub shows the
+# new release makes pb_upload() refuse it as not found: clear the cache,
+# then confirm the tag is listed before uploading.
+piggyback::.pb_cache_clear()
+Sys.sleep(5)
+releases <- piggyback::pb_releases(repo = "belian-earth/wheredd")
+stopifnot(tag %in% releases$tag_name)
 
 piggyback::pb_upload(
   file = fs::path("forest_carbon_boundaries.parquet"),
